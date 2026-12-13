@@ -1,6 +1,6 @@
 {
-  "name": "Nhật ký công việc & Dòng tiền",
-  "short_name": "Nhật ký CV",
+  "name": "QuanLyCongViec – Quản lý công việc & dòng tiền",
+  "short_name": "QuanLyCongViec",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",

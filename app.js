@@ -1,4 +1,4 @@
-/* Nhật ký công việc & Dòng tiền – bản offline (PWA)
+/* QuanLyCongViec – quản lý công việc & dòng tiền, bản offline (PWA)
    Cấu trúc: Store (IndexedDB) -> FolderSync (ghi ra thư mục máy) -> giao diện.
    Sau này muốn lưu online: chỉ cần thêm 1 lớp đồng bộ giống FolderSync. */
 'use strict';
@@ -180,7 +180,7 @@ const FolderSync = {
 
 /* ========== Sao lưu / Nhập (dùng được mọi máy, kể cả iPhone) ========== */
 async function exportData(withPhotos) {
-  const d = { app: 'NhatKyCongViec', version: 1, exportedAt: new Date().toISOString(), jobs: S.jobs, customers: S.customers, staff: S.staff, settings: S.settings };
+  const d = { app: 'QuanLyCongViec', version: 1, exportedAt: new Date().toISOString(), jobs: S.jobs, customers: S.customers, staff: S.staff, settings: S.settings };
   if (withPhotos) d.photos = await Store.all('photos');
   return d;
 }
@@ -199,7 +199,7 @@ async function backupFile() {
   toast('Đang tạo file sao lưu…');
   const d = await exportData(true);
   const now = new Date();
-  const name = `NhatKyCV_saoluu_${today()}_${pad(now.getHours())}${pad(now.getMinutes())}.json`;
+  const name = `QuanLyCongViec_saoluu_${today()}_${pad(now.getHours())}${pad(now.getMinutes())}.json`;
   const blob = new Blob([JSON.stringify(d)], { type: 'application/json' });
   const file = new File([blob], name, { type: 'application/json' });
   if (navigator.canShare && navigator.canShare({ files: [file] }) && /Android|iPhone|iPad/i.test(navigator.userAgent)) {
@@ -638,7 +638,7 @@ function vMore() {
   return `<div class="topbar" style="padding-left:14px"><h1>Quản lý</h1></div>
   ${items.map(([h, ic, t, d]) => `<div class="item" onclick="go('${h}')"><div class="av2">${I(ic)}</div><div class="grow"><b>${t}</b><div class="mu sm">${d}</div></div>${I('right', 's')}</div>`).join('')}
   <div class="item" onclick="setDemo(${!DEMO})"><div class="av2">${I('eye')}</div><div class="grow"><b>${DEMO ? 'Tắt xem thử, về dữ liệu thật' : 'Xem thử với dữ liệu mẫu'}</b><div class="mu sm">Dữ liệu mẫu để riêng, không lẫn vào dữ liệu thật</div></div></div>
-  <div class="mu sm" style="text-align:center;margin-top:20px">Nhật ký công việc · phiên bản ${APP_VER}</div>`;
+  <div class="mu sm" style="text-align:center;margin-top:20px">QuanLyCongViec · phiên bản ${APP_VER}</div>`;
 }
 function vCash(ymArg) {
   const t = today(); const ym = ymArg || t.slice(0, 7);
@@ -686,7 +686,7 @@ function vStorage() {
   const fs = FolderSync;
   const folderBox = fs.supported ? `
     <div class="card"><b>1. Lưu thẳng vào thư mục trên máy</b>
-    <div class="mu sm" style="margin:6px 0 10px">Máy tính (Chrome/Edge) chọn 1 thư mục, ví dụ "Documents/NhatKyCongViec". App tự ghi <b>du_lieu.json</b>, ảnh vào <b>hinh_anh/</b>, mỗi ngày 1 bản vào <b>saoluu_hangngay/</b>. App không bao giờ xóa file trong thư mục.</div>
+    <div class="mu sm" style="margin:6px 0 10px">Máy tính (Chrome/Edge) chọn 1 thư mục, ví dụ "Documents/QuanLyCongViec". App tự ghi <b>du_lieu.json</b>, ảnh vào <b>hinh_anh/</b>, mỗi ngày 1 bản vào <b>saoluu_hangngay/</b>. App không bao giờ xóa file trong thư mục.</div>
     ${fs.handle ? `<div class="note"><b>Đang dùng thư mục</b>${esc(fs.handle.name)}${fs.last ? ' · lưu lần cuối ' + fmtFull(fs.last) : ''}${fs.status && fs.status !== 'ok' ? `<br><span class="rd">${esc(fs.status)}</span>` : ''}</div>
       <div class="acts"><button class="btn" onclick="syncBtn()">Lưu ngay</button><button class="btn o" onclick="FolderSync.pick()">Đổi thư mục</button></div>`
       : `<button class="btn w" onclick="FolderSync.pick()">${I('folder')} Chọn thư mục lưu dữ liệu</button>`}</div>`
