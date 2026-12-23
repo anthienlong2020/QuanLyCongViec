@@ -2,7 +2,7 @@
    Cấu trúc: Store (IndexedDB) -> FolderSync (ghi ra thư mục máy) -> giao diện.
    Sau này muốn lưu online: chỉ cần thêm 1 lớp đồng bộ giống FolderSync. */
 'use strict';
-const APP_VER = '1.0.0';
+const APP_VER = '1.3.0';
 
 /* ========== Tiện ích ========== */
 const $ = s => document.querySelector(s);
@@ -11,6 +11,8 @@ const pad = n => String(n).padStart(2, '0');
 const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
 const today = () => ymd();
 const addDays = (s, n) => { const d = new Date(s + 'T00:00'); d.setDate(d.getDate() + n); return ymd(d); };
+// Cộng tháng, giữ ngày; tháng thiếu ngày thì lấy ngày cuối tháng (31/01 + 1 tháng = 28/02)
+const addMonths = (s, n) => { const [y, m, d] = s.split('-').map(Number); const last = new Date(y, m + n, 0).getDate(); return ymd(new Date(y, m - 1 + n, Math.min(d, last))); };
 const fmtDate = s => s ? s.split('-').reverse().join('/') : '';
 const fmtDT = ts => { if (!ts) return ''; const d = new Date(ts); return `${pad(d.getDate())}/${pad(d.getMonth()+1)} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
 const fmtFull = ts => { if (!ts) return ''; const d = new Date(ts); return `${pad(d.getDate())}/${pad(d.getMonth()+1)}/${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`; };
@@ -260,6 +262,24 @@ const activeJobs = () => S.jobs.filter(j => j.status !== 'huy');
 const byTime = (a, b) => ((a.date || '') + (a.time || '')).localeCompare((b.date || '') + (b.time || ''));
 const isWaitPay = j => j.status === 'hoan_thanh' && remain(j) > 0;
 const carryJobs = () => activeJobs().filter(j => j.date < today() && OPEN.includes(j.status));
+
+/* Việc định kỳ: job.repeatMonths = số tháng lặp lại. Làm xong thì hạn lần sau = ngày xong + số tháng,
+   app nhắc từ ngày 1 của tháng đến hạn. Các trường phụ: repeatDue (hạn đã dời), repeatNext (việc lần sau),
+   repeatFrom (tạo từ lời nhắc), repeatSeen (tháng đã bấm "Đã xem"). */
+const repeatDue = j => j.status === 'hoan_thanh' ? (j.repeatDue || addMonths(tsDay(j.checkOut) || j.date, j.repeatMonths)) : j.date;
+function repeatItems() {
+  const t = today(), ym = t.slice(0, 7), out = [];
+  for (const j of activeJobs()) {
+    if (!(j.repeatMonths > 0)) continue;
+    const done = j.status === 'hoan_thanh';
+    if (done) { const n = j.repeatNext && jobById(j.repeatNext); if (n && n.status !== 'huy') continue; }
+    const due = repeatDue(j);
+    const remind = due.slice(0, 7) <= ym && (done || (due > t && !j.repeatFrom && j.repeatSeen !== ym));
+    out.push({ j, due, done, remind });
+  }
+  return out.sort((a, b) => a.due.localeCompare(b.due));
+}
+const repeatReminders = () => repeatItems().filter(x => x.remind);
 function logJob(j, text) { j.log = j.log || []; j.log.push({ at: Date.now(), text }); }
 function nextCode() {
   const p = 'CV' + today().slice(2).replace(/-/g, '');
@@ -286,7 +306,7 @@ function setFab(fn) { const f = $('#fab'); if (fn) { f.innerHTML = I('plus'); f.
 function render() {
   route = (location.hash.replace(/^#\/?/, '') || '').split('/').map(decodeURIComponent);
   const [r, a] = route;
-  document.body.classList.toggle('noTab', ['bienban', 'job', 'jobedit', 'cust', 'custedit', 'staffedit', 'cash', 'settings', 'storage', 'help', 'staffv'].includes(r));
+  document.body.classList.toggle('noTab', ['bienban', 'job', 'jobedit', 'cust', 'custedit', 'staffedit', 'cash', 'settings', 'storage', 'help', 'staffv', 'repeat'].includes(r));
   setFab(null);
   let html = '';
   try {
@@ -302,6 +322,7 @@ function render() {
       case 'staffv': html = vStaffView(a); break;
       case 'staffedit': html = vStaffEdit(a); break;
       case 'more': html = vMore(); renderTabs('#/more'); break;
+      case 'repeat': html = vRepeat(); break;
       case 'cash': html = vCash(a); break;
       case 'settings': html = vSettings(); break;
       case 'storage': html = vStorage(); break;
@@ -328,6 +349,7 @@ function jobCard(j) {
     ${j.address ? `<div class="li">${I('pin', 's')}<span>${esc(j.address)}</span></div>` : ''}
     <div class="li">${I('user', 's')}<span>${esc(c.name || '')}${c.phone ? ' · ' + esc(c.phone) : ''}</span></div>
     ${j.device ? `<div class="li">${I('doc', 's')}<span>${esc(j.device)}</span></div>` : ''}
+    ${j.repeatMonths ? `<div class="li">${I('repeat', 's')}<span>Định kỳ ${j.repeatMonths} tháng / lần</span></div>` : ''}
     <div class="jfoot"><span>${esc(j.staff || 'Chưa giao nhân viên')}</span>${j.price ? (r > 0 ? `<span class="tag">Còn thu ${hideM(r)}</span>` : `<span class="tag g">Đã thu đủ</span>`) : ''}</div>
   </div>`;
 }
@@ -337,6 +359,7 @@ function vHome() {
   const act = activeJobs();
   const todays = act.filter(j => j.date === t).sort(byTime);
   const carry = carryJobs().sort(byTime);
+  const due = repeatReminders();
   const ym = t.slice(0, 7);
   const daThu = sum(monthPays(ym)); const phaiThu = act.reduce((s, j) => s + remain(j), 0);
   const st = [
@@ -350,16 +373,25 @@ function vHome() {
   <div class="hdr">
     <div class="ava" onclick="nameForm()">${initials(S.settings.owner)}</div>
     <div class="grow" onclick="nameForm()" style="cursor:pointer"><div class="hello">${greet}</div><div class="hname">${esc(S.settings.owner)} <span class="mu" style="font-size:14px;font-weight:400">${I('edit', 's')}</span></div><div class="mu sm">${WD[d.getDay()]}, ${fmtDate(t)}</div></div>
-    <button class="bell" onclick="go('#/jobs/ton')">${I('bell')}${carry.length ? `<span class="dot">${carry.length}</span>` : ''}</button>
+    <button class="bell" onclick="openBell()">${I('bell')}${carry.length + due.length ? `<span class="dot">${carry.length + due.length}</span>` : ''}</button>
   </div>
   <div class="stats">${st.map((s, i) => `<button class="stat ${i === 4 ? 'full' : ''}" onclick="go('#/jobs/${s[5]}')"><div class="ic" style="background:${s[4]};color:${s[3]}">${I(s[2])}</div><div><div class="lb">${s[0]}</div><div class="nm">${s[1]}</div></div></button>`).join('')}</div>
   <div class="card">
     <div class="row sb"><div class="row"><b style="font-size:18px">Dòng tiền tháng ${d.getMonth() + 1}</b><button class="ib" onclick="toggleMoney()">${I(S.settings.hideMoney ? 'eyeoff' : 'eye')}</button></div><button class="lnk" onclick="go('#/cash')">Chi tiết</button></div>
     <div class="money3"><div><div class="lb">Đã thu</div><div class="v ok">${hideM(daThu)}</div></div><div><div class="lb">Phải thu</div><div class="v or">${hideM(phaiThu)}</div></div><div><div class="lb">Tổng</div><div class="v">${hideM(daThu + phaiThu)}</div></div></div>
   </div>
+  ${due.length ? `<div class="sec"><h2 class="or">Nhắc việc định kỳ (${due.length})</h2><button class="lnk" onclick="go('#/repeat')">Xem tất cả</button></div>${due.slice(0, 5).map(repeatCard).join('')}` : ''}
   <div class="sec"><h2>Lịch làm hôm nay</h2><button class="lnk" onclick="go('#/jobs/all')">Xem tất cả</button></div>
   ${todays.length ? todays.map(jobCard).join('') : `<div class="card empty">Hôm nay chưa có lịch.<br><br><button class="btn" onclick="go('#/jobedit/new')">${I('plus')} Thêm việc</button>${!S.jobs.length && !DEMO ? `<br><br><button class="lnk" onclick="setDemo(true)">Hoặc xem thử với dữ liệu mẫu</button>` : ''}</div>`}
   ${carry.length ? `<div class="sec"><h2 class="rd">Việc tồn từ hôm trước (${carry.length})</h2></div>${carry.map(jobCard).join('')}` : ''}`;
+}
+function openBell() {
+  const nc = carryJobs().length, nr = repeatReminders().length;
+  if (!nr) return go('#/jobs/ton');
+  if (!nc) return go('#/repeat');
+  openSheet(`<h3>Nhắc việc</h3>
+  <div class="item" onclick="go('#/repeat')"><div class="av2">${I('repeat')}</div><div class="grow"><b>Việc định kỳ đến hạn</b><div class="mu sm">${nr} việc</div></div>${I('right', 's')}</div>
+  <div class="item" onclick="go('#/jobs/ton')"><div class="av2">${I('clock')}</div><div class="grow"><b>Việc tồn từ hôm trước</b><div class="mu sm">${nc} việc</div></div>${I('right', 's')}</div>`);
 }
 function nameForm() {
   openSheet(`<h3>Tên của bạn</h3><div class="mu sm">Tên này hiện ở lời chào trang chủ.</div>
@@ -368,6 +400,75 @@ function nameForm() {
 }
 async function saveName() { const v = $('#fName').value.trim(); if (!v) return toast('Nhập tên'); S.settings.owner = v; await saveSettings(); closeSheet(); render(); }
 function toggleMoney() { S.settings.hideMoney = !S.settings.hideMoney; saveSettings(); render(); }
+
+/* ========== Việc định kỳ ========== */
+function repeatCard({ j, due, done, remind }) {
+  const c = custById(j.customerId) || {}, late = due < today();
+  const last = done ? tsDay(j.checkOut) || j.date : '';
+  return `<div class="card" style="margin:10px 0">
+    <div onclick="go('#/job/${j.id}')" style="cursor:pointer">
+    <div class="row sb"><span class="badge" style="color:var(--or);border-color:var(--bd)">${j.repeatMonths} tháng / lần</span><b class="sm ${remind && late ? 'rd' : ''}">${done ? 'Đến hạn' : 'Đã hẹn'} ${fmtDate(due)}</b></div>
+    <div class="jtitle">${esc(j.title)}</div>
+    <div class="li">${I('user', 's')}<span>${esc(c.name || '')}${c.phone ? ' · ' + esc(c.phone) : ''}</span></div>
+    ${j.address ? `<div class="li">${I('pin', 's')}<span>${esc(j.address)}</span></div>` : ''}
+    ${last ? `<div class="li">${I('ok', 's')}<span>Lần trước: ${fmtDate(last)}</span></div>` : ''}</div>
+    <div class="acts">
+      ${done ? `<button class="btn full" onclick="go('#/jobedit/new/lap-${j.id}')">${I('plus', 's')} Tạo việc lần này</button>` : remind ? `<button class="btn full" onclick="repeatSeen('${j.id}')">${I('ok', 's')} Đã xem, không nhắc nữa</button>` : ''}
+      ${c.phone ? `<a class="btn g" style="text-decoration:none" href="tel:${esc(c.phone.replace(/\s/g, ''))}">${I('phone', 's')} Gọi khách</a>` : ''}
+      <button class="btn o ${c.phone ? '' : 'full'}" onclick="repeatForm('${j.id}')">${I('cal', 's')} Lịch nhắc</button>
+    </div></div>`;
+}
+function vRepeat() {
+  const all = repeatItems(), due = all.filter(x => x.remind), next = all.filter(x => !x.remind);
+  return topbar('Việc định kỳ') + `
+  <div class="mu sm" style="margin-top:12px">App nhắc từ ngày 1 của tháng đến hạn. Muốn đặt định kỳ: mở việc → Sửa → chọn "Lặp lại định kỳ".</div>
+  <div class="sec"><h2 class="or">Đến hạn (${due.length})</h2></div>${due.map(repeatCard).join('') || '<div class="card empty">Tháng này chưa có việc nào đến hạn.</div>'}
+  <div class="sec"><h2>Sắp tới (${next.length})</h2></div>${next.map(repeatCard).join('') || '<div class="card empty">Chưa có.</div>'}`;
+}
+async function repeatSeen(id) { const j = jobById(id); j.repeatSeen = today().slice(0, 7); await save('jobs', j); render(); }
+function repeatForm(id) {
+  const j = jobById(id), done = j.status === 'hoan_thanh', due = repeatDue(j);
+  const ym = addMonths(today().slice(0, 7) + '-01', 1).slice(0, 7);
+  openSheet(`<h3>Lịch nhắc định kỳ</h3><div class="mu sm">${esc(j.title)} · ${j.repeatMonths} tháng / lần · ${done ? 'đến hạn' : 'hẹn'} ${fmtDate(due)}</div>
+  <label class="f">Báo cả khi không mở app</label><div class="mu sm">Thêm vào lịch điện thoại, máy sẽ tự báo 8 giờ sáng ngày 1 của tháng đến hạn.</div>
+  <div class="two" style="margin-top:8px"><button class="btn" onclick="repeatGoogle('${id}')">Google Lịch</button><button class="btn o" onclick="repeatIcs('${id}')">Lịch iPhone / máy khác</button></div>
+  ${done ? `<label class="f">Dời sang tháng khác</label><div class="two"><input class="in" type="month" id="fRM" min="${today().slice(0, 7)}" value="${due.slice(0, 7) > ym ? due.slice(0, 7) : ym}"><button class="btn o" onclick="repeatMove('${id}')">Dời lịch nhắc</button></div>` : ''}
+  <button class="btn r w" style="margin-top:16px" onclick="repeatStop('${id}')">Dừng lặp lại</button>
+  <div class="mu sm" style="margin-top:6px">Đã thêm vào lịch điện thoại thì khi dời hoặc dừng, anh chị tự sửa bên lịch đó.</div>`);
+}
+async function repeatMove(id) {
+  const j = jobById(id), ym = $('#fRM').value; if (!/^\d{4}-\d{2}$/.test(ym)) return toast('Chọn tháng cần nhắc');
+  j.repeatDue = ym + '-01'; logJob(j, `Dời lịch nhắc định kỳ sang tháng ${ym.split('-').reverse().join('/')}`);
+  await save('jobs', j); closeSheet(); render(); toast('Đã dời lịch nhắc');
+}
+async function repeatStop(id) { const j = jobById(id); j.repeatMonths = 0; delete j.repeatDue; logJob(j, 'Dừng lặp lại định kỳ'); await save('jobs', j); closeSheet(); render(); toast('Đã dừng. Muốn lặp lại: Sửa việc → Lặp lại định kỳ', 3500); }
+// Lần nhắc đầu trên lịch điện thoại: ngày 1 của tháng đến hạn; đã qua thì lấy kỳ sau
+function repeatEvent(j) {
+  const c = custById(j.customerId) || {}; let d = repeatDue(j).slice(0, 7) + '-01';
+  while (d <= today()) d = addMonths(d, j.repeatMonths);
+  return { day: d.replace(/-/g, ''), rule: `RRULE:FREQ=MONTHLY;INTERVAL=${j.repeatMonths}`, title: `Đến hạn: ${j.title}${c.name ? ' - ' + c.name : ''}`,
+    info: [c.phone ? 'ĐT: ' + c.phone : '', j.address ? 'Địa chỉ: ' + j.address : '', 'Nhắc từ app QuanLyCongViec'].filter(Boolean).join('\n') };
+}
+function repeatGoogle(id) {
+  const e = repeatEvent(jobById(id));
+  window.open('https://calendar.google.com/calendar/render?' + new URLSearchParams({ action: 'TEMPLATE', text: e.title, details: e.info, dates: `${e.day}T080000/${e.day}T083000`, recur: e.rule }), '_blank', 'noopener');
+}
+function icsText(id) {
+  const e = repeatEvent(jobById(id)), x = s => s.replace(/([\\;,])/g, '\\$1').replace(/\n/g, '\\n');
+  // Chuẩn .ics: mỗi dòng tối đa 75 byte, dòng nối bắt đầu bằng dấu cách
+  const fold = l => { let out = '', n = 0; for (const ch of l) { const b = new TextEncoder().encode(ch).length; if (n + b > 73) { out += '\r\n '; n = 1; } out += ch; n += b; } return out; };
+  return ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//QuanLyCongViec//VI', 'BEGIN:VEVENT', `UID:${id}@quanlycongviec`, `DTSTAMP:${new Date().toISOString().replace(/[-:]|\.\d+/g, '')}`,
+    `DTSTART:${e.day}T080000`, `DTEND:${e.day}T083000`, e.rule, 'SUMMARY:' + x(e.title), 'DESCRIPTION:' + x(e.info), 'BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:' + x(e.title), 'TRIGGER:PT0M', 'END:VALARM', 'END:VEVENT', 'END:VCALENDAR'].map(fold).join('\r\n') + '\r\n';
+}
+async function repeatIcs(id) {
+  const name = 'NhacDinhKy.ics', blob = new Blob([icsText(id)], { type: 'text/calendar' });
+  const file = new File([blob], name, { type: 'text/calendar' });
+  if (/iPhone|iPad/i.test(navigator.userAgent) && navigator.canShare && navigator.canShare({ files: [file] })) {
+    try { await navigator.share({ files: [file] }); return; } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  toast('Đã tải file lịch. Mở file đó để thêm vào lịch.', 3500);
+}
 
 /* ========== Danh sách công việc ========== */
 let jobQ = '';
@@ -414,6 +515,7 @@ function vJob(id) {
     ${c.phone ? `<div class="kv"><div class="k">Điện thoại</div><div class="v row sb"><span>${esc(c.phone)}</span><a class="btn g" style="padding:6px 12px" href="tel:${esc(c.phone.replace(/\s/g, ''))}">${I('phone', 's')} Gọi</a></div></div>` : ''}
     ${j.address ? `<div class="kv"><div class="k">Địa chỉ</div><div class="v">${esc(j.address)}<br><a class="or sm" target="_blank" rel="noopener" href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(j.address)}">Mở bản đồ chỉ đường</a></div></div>` : ''}
     <div class="kv"><div class="k">Nhân viên</div><div class="v">${esc(j.staff || '—')}</div></div>
+    ${j.repeatMonths ? `<div class="kv"><div class="k">Định kỳ</div><div class="v row sb"><span>${j.repeatMonths} tháng / lần${s === 'hoan_thanh' ? (jobById(j.repeatNext) && jobById(j.repeatNext).status !== 'huy' ? `<br><a class="or sm" href="#/job/${j.repeatNext}">Đã tạo việc lần sau</a>` : `<br><span class="mu sm">Đến hạn ${fmtDate(repeatDue(j))}, nhắc từ 01/${fmtDate(repeatDue(j)).slice(3)}</span>`) : ''}</span><button class="lnk" onclick="repeatForm('${id}')">Lịch nhắc</button></div></div>` : ''}
     <div class="acts">${acts}</div>
   </div>
   <div class="card">
@@ -468,7 +570,7 @@ async function jobAct(id, act) {
   else if (act === 'restore') { j.status = 'cho_lam'; logJob(j, 'Khôi phục việc'); }
   await save('jobs', j); render();
 }
-async function doneJob(id) { const j = jobById(id); j.result = $('#fRes').value.trim(); j.checkOut = Date.now(); j.status = 'hoan_thanh'; logJob(j, 'Hoàn thành' + (j.result ? ': ' + j.result : '')); await save('jobs', j); closeSheet(); render(); toast('Đã hoàn thành. Xem Phiếu dịch vụ ở nút cam.'); }
+async function doneJob(id) { const j = jobById(id); delete j.repeatDue; j.result = $('#fRes').value.trim(); j.checkOut = Date.now(); j.status = 'hoan_thanh'; logJob(j, 'Hoàn thành' + (j.result ? ': ' + j.result : '')); await save('jobs', j); closeSheet(); render(); toast('Đã hoàn thành. Xem Phiếu dịch vụ ở nút cam.'); }
 async function laterJob(id) {
   const j = jobById(id); const why = $('#fWhy').value.trim(); const d = $('#fD').value || addDays(today(), 1);
   if (j.checkIn && !j.checkOut) j.checkOut = Date.now();
@@ -515,7 +617,10 @@ async function saveLog(id) { const j = jobById(id); const t = $('#fL').value.tri
 /* ========== Thêm / sửa công việc ========== */
 function vJobEdit(id, custId) {
   const isNew = id === 'new';
-  const j = isNew ? { date: today(), time: '', status: 'cho_lam', warrantyMonths: S.settings.warrantyMonths, customerId: custId || '' } : jobById(id);
+  const old = isNew && (custId || '').startsWith('lap-') ? jobById(custId.slice(4)) : null; // tạo từ lời nhắc định kỳ: điền sẵn theo lần trước
+  const j = old ? { title: old.title, customerId: old.customerId, address: old.address, staff: old.staff, device: old.device, note: old.note, price: old.price, warrantyMonths: old.warrantyMonths, repeatMonths: old.repeatMonths,
+    status: 'cho_lam', time: '', date: repeatDue(old) > today() ? repeatDue(old) : today() }
+    : isNew ? { date: today(), time: '', status: 'cho_lam', warrantyMonths: S.settings.warrantyMonths, customerId: custId || '' } : jobById(id);
   if (!j) return topbar('Không tìm thấy');
   const c = custById(j.customerId) || {};
   return topbar(isNew ? 'Thêm công việc' : 'Sửa công việc') + `
@@ -527,6 +632,8 @@ function vJobEdit(id, custId) {
   <label class="f">Số điện thoại khách</label><input class="in" id="ePhone" type="tel" placeholder="Số điện thoại của khách" value="${esc(c.phone || '')}">
   <label class="f">Địa chỉ làm việc</label><input class="in" id="eAddr" placeholder="Địa chỉ nơi làm việc" value="${esc(j.address || c.address || '')}">
   <div class="two"><div><label class="f">Ngày thực hiện</label><input class="in" type="date" id="eDate" value="${esc(j.date)}"></div><div><label class="f">Giờ hẹn</label><input class="in" type="time" id="eTime" value="${esc(j.time || '')}"></div></div>
+  <label class="f">Lặp lại định kỳ</label><select class="in" id="eRep"><option value="0">Không lặp lại</option>${[...new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 18, 24, j.repeatMonths || 1])].sort((a, b) => a - b).map(n => `<option value="${n}" ${n === j.repeatMonths ? 'selected' : ''}>${n} tháng / lần</option>`).join('')}</select>
+  <div class="mu sm" style="margin-top:4px">Ví dụ vệ sinh máy lạnh 3 tháng / lần: làm xong, app tự nhắc từ đầu tháng đến hạn lần sau.</div>
   <label class="f">Nhân viên phụ trách</label><input class="in" id="eStaff" list="dlStaff" placeholder="Tên người phụ trách việc này" value="${esc(j.staff || '')}">
   <datalist id="dlStaff">${S.staff.map(x => `<option value="${esc(x.name)}">`).join('')}</datalist>
   <label class="f">Tình trạng thiết bị / Công việc thực hiện</label><textarea class="in" id="eDev" placeholder="Công việc đang thực hiện gồm …">${esc(j.device || '')}</textarea>
@@ -550,10 +657,13 @@ async function saveJob(id) {
   const j = isNew ? { id: 'j' + uid(), code: nextCode(), status: 'cho_lam', photos: { before: [], after: [] }, payments: [], expenses: [], log: [] } : jobById(id);
   Object.assign(j, { title, customerId: c.id, address: addr, date: $('#eDate').value || today(), time: $('#eTime').value, staff: $('#eStaff').value.trim(),
     device: $('#eDev').value.trim(), result: $('#eRes').value.trim(), note: $('#eNote').value.trim(), price: parseMoney($('#ePrice').value), warrantyMonths: +$('#eWar').value || 0 });
+  const rep = +$('#eRep').value || 0; if (rep !== (j.repeatMonths || 0)) { j.repeatMonths = rep; delete j.repeatDue; }
+  const old = isNew && (route[2] || '').startsWith('lap-') ? jobById(route[2].slice(4)) : null;
+  if (old) { j.repeatFrom = old.id; old.repeatNext = j.id; }
   const st = $('#eSt'); if (st && st.value !== j.status) { logJob(j, `Đổi trạng thái: ${ST[j.status].t} → ${ST[st.value].t}`); j.status = st.value; }
   if (isNew) logJob(j, 'Tạo việc, hẹn ' + fmtDate(j.date) + ' ' + (j.time || ''));
   const sname = j.staff; if (sname && !S.staff.find(x => x.name.toLowerCase() === sname.toLowerCase())) await save('staff', { id: 's' + uid(), name: sname, phone: '' }, true);
-  await save('jobs', j);
+  await save('jobs', j); if (old) await save('jobs', old, true);
   toast('Đã lưu'); location.replace('#/job/' + j.id);
 }
 
@@ -633,7 +743,7 @@ async function saveStaff(id) {
 function vMore() {
   const fs = FolderSync;
   const store = fs.handle ? `Đang lưu vào thư mục "${esc(fs.handle.name)}"${fs.last ? ' · lần cuối ' + fmtDT(fs.last) : ''}` : 'Lưu trong bộ nhớ app trên máy';
-  const items = [['#/customers', 'users', 'Khách hàng', `${S.customers.length} khách`], ['#/staff', 'ucheck', 'Nhân viên', `${S.staff.length} nhân viên`], ['#/cash', 'coin', 'Dòng tiền thu chi', 'Đã thu hôm nay, trong tháng, còn phải thu'], ['#/storage', 'folder', 'Lưu trữ & sao lưu', store],
+  const items = [['#/customers', 'users', 'Khách hàng', `${S.customers.length} khách`], ['#/staff', 'ucheck', 'Nhân viên', `${S.staff.length} nhân viên`], ['#/repeat', 'repeat', 'Việc định kỳ', `${repeatReminders().length} việc đến hạn · ${repeatItems().length} việc đang theo dõi`], ['#/cash', 'coin', 'Dòng tiền thu chi', 'Đã thu hôm nay, trong tháng, còn phải thu'], ['#/storage', 'folder', 'Lưu trữ & sao lưu', store],
     ['#/settings', 'gear', 'Thông tin cửa hàng', 'Tên, SĐT, bảo hành in trên phiếu dịch vụ'], ['#/help', 'doc', 'Hướng dẫn sử dụng', 'Cài lên điện thoại, cách lưu dữ liệu']];
   return `<div class="topbar" style="padding-left:14px"><h1>Quản lý</h1></div>
   ${items.map(([h, ic, t, d]) => `<div class="item" onclick="go('${h}')"><div class="av2">${I(ic)}</div><div class="grow"><b>${t}</b><div class="mu sm">${d}</div></div>${I('right', 's')}</div>`).join('')}
@@ -709,6 +819,8 @@ function vHelp() {
   <p>Sau lần mở đầu, app chạy được cả khi không có mạng.</p>
   <b>Quy trình 1 việc</b>
   <p>1. Bấm + ở tab Công việc để tạo việc (khách mới tự lưu vào danh bạ).<br>2. Tới nơi: "Bắt đầu làm" để ghi giờ vào, chụp ảnh trước khi làm.<br>3. Xong: "Hoàn thành" ghi giờ ra, chụp ảnh sau, ghi thu tiền.<br>4. Chưa xong: "Chưa xong" → chọn ngày hẹn, việc sang trạng thái Chờ làm lại và hiện ở lịch ngày đó.<br>5. Bấm "Phiếu dịch vụ" để gửi khách (In / Lưu PDF hoặc Chia sẻ).</p>
+  <b>Việc định kỳ</b>
+  <p>Khi tạo hoặc sửa việc, chọn "Lặp lại định kỳ" (ví dụ 3 tháng / lần). Làm xong, app tính hạn lần sau và nhắc ở Trang chủ từ ngày 1 của tháng đến hạn. Muốn điện thoại báo cả khi không mở app: bấm "Lịch nhắc" → thêm vào lịch điện thoại.</p>
   <b>Dữ liệu</b><p>Tất cả lưu trên máy, không cần mạng. Nhớ sao lưu ra file thường xuyên (Quản lý → Lưu trữ & sao lưu).</p></div>`;
 }
 function setDemo(on) {
@@ -808,6 +920,8 @@ async function seedDemo() {
     { id: 'j3', code: 'CV-MAU-03', title: 'Nội soi đường ống', customerId: 'c3', address: cs[2].address, date: t, time: '17:00', staff: 'Nguyễn Hữu Trí', device: 'Nước tràn ngược ở hố ga bếp.', status: 'cho_lam', price: 2000000, warrantyMonths: 3, payments: [], expenses: [], log: [] },
     { id: 'j4', code: 'CV-MAU-04', title: 'Sửa ống nước rò rỉ', customerId: 'c2', address: cs[1].address, date: y, time: '14:00', staff: 'Trần Văn Tâm', device: 'Rò rỉ ống âm tường nhà tắm.', result: 'Đã đục tìm chỗ rò, chờ khô keo.', status: 'cho_lam_lai', price: 1200000, warrantyMonths: 6, payments: [{ id: 'p2', amount: 600000, date: y, method: 'Tiền mặt', note: 'Trả trước 50%' }], expenses: [], log: [{ at: at(y, '16:00'), text: 'Chưa xong: chờ khô keo. Hẹn làm lại ' + fmtDate(t) }] },
   ];
+  const q = addMonths(t, -3); // việc định kỳ mẫu, đến hạn đúng tháng này
+  js.push({ id: 'j5', code: 'CV-MAU-05', title: 'Vệ sinh máy lạnh', customerId: 'c3', address: cs[2].address, date: q, time: '08:00', staff: 'Trần Văn Tâm', device: 'Vệ sinh 3 máy lạnh treo tường.', result: 'Máy chạy lạnh tốt.', status: 'hoan_thanh', checkIn: at(q, '08:05'), checkOut: at(q, '10:00'), price: 600000, warrantyMonths: 0, repeatMonths: 3, payments: [{ id: 'p3', amount: 600000, date: q, method: 'Tiền mặt' }], expenses: [], log: [{ at: at(q, '10:00'), text: 'Hoàn thành' }] });
   js[3].date = t; // việc chưa xong hôm qua, hẹn lại hôm nay
   for (const x of st) await save('staff', x, true); for (const x of cs) await save('customers', x, true); for (const x of js) { x.photos = { before: [], after: [] }; await save('jobs', x, true); }
 }
