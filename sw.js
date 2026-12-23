@@ -1,5 +1,5 @@
 // Bộ nhớ đệm để app chạy offline. Đổi số phiên bản khi cập nhật app.
-const CACHE = 'qlcv-v1.3.0';
+const CACHE = 'qlcv-v1.3.1';
 const FILES = ['./', './index.html', './app.js', './manifest.webmanifest', './icon-192.png', './icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(CACHE).then(c => c.addAll(FILES))); self.skipWaiting(); });
 self.addEventListener('activate', e => { e.waitUntil(self.clients.claim()); });

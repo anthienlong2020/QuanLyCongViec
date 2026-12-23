@@ -2,7 +2,7 @@
    Cấu trúc: Store (IndexedDB) -> FolderSync (ghi ra thư mục máy) -> giao diện.
    Sau này muốn lưu online: chỉ cần thêm 1 lớp đồng bộ giống FolderSync. */
 'use strict';
-const APP_VER = '1.3.0';
+const APP_VER = '1.3.1';
 
 /* ========== Tiện ích ========== */
 const $ = s => document.querySelector(s);
@@ -418,6 +418,24 @@ function repeatCard({ j, due, done, remind }) {
       <button class="btn o ${c.phone ? '' : 'full'}" onclick="repeatForm('${j.id}')">${I('cal', 's')} Lịch nhắc</button>
     </div></div>`;
 }
+// Bảng nhắc tự hiện mỗi khi mở app, nếu có việc định kỳ đến hạn
+function repeatPopup() {
+  const due = repeatReminders(); if (!due.length || $('#sheet').style.display === 'block') return;
+  openSheet(`<h3>${I('bell')} Nhắc việc định kỳ (${due.length})</h3><div class="mu sm">Các việc đến hạn trong tháng này hoặc đã quá hạn:</div>
+  ${due.slice(0, 5).map(({ j, due: d, done }) => { const c = custById(j.customerId) || {};
+    return `<div class="item" onclick="closeSheet();go('#/job/${j.id}')"><div class="av2">${I('repeat')}</div><div class="grow"><b>${esc(j.title)}</b><div class="mu sm">${esc(c.name || '')}${c.phone ? ' · ' + esc(c.phone) : ''}</div><div class="sm ${d < today() ? 'rd' : 'or'}">${done ? 'Đến hạn' : 'Đã hẹn'} ${fmtDate(d)}</div></div>${I('right', 's')}</div>`; }).join('')}
+  ${due.length > 5 ? `<div class="mu sm" style="text-align:center">và ${due.length - 5} việc nữa</div>` : ''}
+  <div class="two" style="margin-top:14px"><button class="btn o" onclick="closeSheet()">Để sau</button><button class="btn" onclick="closeSheet();go('#/repeat')">Xem và xử lý</button></div>`);
+}
+// Điện thoại thường giữ app chạy nền: quay lại sau 30 phút hoặc sang ngày mới thì coi như mở app lần nữa
+let hiddenAt = 0, hiddenDay = '';
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { hiddenAt = Date.now(); hiddenDay = today(); return; }
+  if (!hiddenAt || (Date.now() - hiddenAt < 30 * 60000 && hiddenDay === today())) return;
+  hiddenAt = 0;
+  if (['jobedit', 'custedit', 'staffedit', 'settings', 'bienban'].includes(route[0]) || $('#sheet').style.display === 'block') return; // đang nhập dở thì không chen ngang
+  render(); repeatPopup();
+});
 function vRepeat() {
   const all = repeatItems(), due = all.filter(x => x.remind), next = all.filter(x => !x.remind);
   return topbar('Việc định kỳ') + `
@@ -820,7 +838,7 @@ function vHelp() {
   <b>Quy trình 1 việc</b>
   <p>1. Bấm + ở tab Công việc để tạo việc (khách mới tự lưu vào danh bạ).<br>2. Tới nơi: "Bắt đầu làm" để ghi giờ vào, chụp ảnh trước khi làm.<br>3. Xong: "Hoàn thành" ghi giờ ra, chụp ảnh sau, ghi thu tiền.<br>4. Chưa xong: "Chưa xong" → chọn ngày hẹn, việc sang trạng thái Chờ làm lại và hiện ở lịch ngày đó.<br>5. Bấm "Phiếu dịch vụ" để gửi khách (In / Lưu PDF hoặc Chia sẻ).</p>
   <b>Việc định kỳ</b>
-  <p>Khi tạo hoặc sửa việc, chọn "Lặp lại định kỳ" (ví dụ 3 tháng / lần). Làm xong, app tính hạn lần sau và nhắc ở Trang chủ từ ngày 1 của tháng đến hạn. Muốn điện thoại báo cả khi không mở app: bấm "Lịch nhắc" → thêm vào lịch điện thoại.</p>
+  <p>Khi tạo hoặc sửa việc, chọn "Lặp lại định kỳ" (ví dụ 3 tháng / lần). Làm xong, app tính hạn lần sau và từ ngày 1 của tháng đến hạn sẽ hiện bảng nhắc mỗi khi mở app. Muốn điện thoại báo cả khi không mở app: bấm "Lịch nhắc" → thêm vào lịch điện thoại.</p>
   <b>Dữ liệu</b><p>Tất cả lưu trên máy, không cần mạng. Nhớ sao lưu ra file thường xuyên (Quản lý → Lưu trữ & sao lưu).</p></div>`;
 }
 function setDemo(on) {
@@ -933,6 +951,7 @@ async function seedDemo() {
     if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
     render();
     if (!DEMO && S.settings.owner === DEF_SETTINGS.owner && !S.jobs.length) nameForm();
+    else repeatPopup();
     if (FolderSync.handle) FolderSync.syncNow(false);
   } catch (e) { $('#app').innerHTML = `<div class="empty">Không mở được bộ nhớ của app: ${esc(e.message)}<br>Hãy mở bằng Chrome hoặc Safari (không dùng chế độ ẩn danh).</div>`; }
   if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
