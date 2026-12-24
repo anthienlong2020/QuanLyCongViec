@@ -2,7 +2,7 @@
    Cấu trúc: Store (IndexedDB) -> FolderSync (ghi ra thư mục máy) -> giao diện.
    Sau này muốn lưu online: chỉ cần thêm 1 lớp đồng bộ giống FolderSync. */
 'use strict';
-const APP_VER = '1.3.2';
+const APP_VER = '1.3.3';
 
 /* ========== Tiện ích ========== */
 const $ = s => document.querySelector(s);
@@ -336,6 +336,39 @@ function render() {
 }
 const topbar = (title, right = '') => `<div class="topbar"><button class="ib" onclick="back()">${I('back')}</button><h1>${esc(title)}</h1>${right}</div>`;
 
+/* ========== Nút "Cài app" ==========
+   Chỉ hiện khi chưa cài. Android/Windows (Chrome, Edge): bấm là hiện hộp cài của trình duyệt.
+   iPhone không cho web tự mở hộp cài nên hiện hướng dẫn từng bước. */
+const UA = navigator.userAgent;
+const IS_IOS = /iPhone|iPad|iPod/i.test(UA) || (/Macintosh/.test(UA) && navigator.maxTouchPoints > 1); // iPad đời mới tự nhận là Mac
+const IS_ANDROID = /Android/i.test(UA);
+const IN_CHAT_APP = /Zalo|FBAN|FBAV|FB_IAB|Instagram|Line\//i.test(UA); // trình duyệt bên trong Zalo, Facebook… không cài được
+let installEvt = null;
+const isStandalone = () => navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const canInstall = () => !DEMO && !isStandalone() && localStorage.getItem('qlcv_installed') !== '1';
+const installRefresh = () => { if (['', 'more'].includes(route[0] || '')) render(); };
+function markInstalled() { localStorage.setItem('qlcv_installed', '1'); installEvt = null; installRefresh(); }
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; localStorage.removeItem('qlcv_installed'); installRefresh(); }); // trình duyệt chỉ báo khi app chưa cài (hoặc đã gỡ)
+window.addEventListener('appinstalled', () => { markInstalled(); closeSheet(); toast('Đã cài app. Mở bằng biểu tượng trên màn hình nhé!', 4000); });
+if (navigator.getInstalledRelatedApps) navigator.getInstalledRelatedApps().then(a => { if (a.length) markInstalled(); }).catch(() => {});
+const installCard = () => canInstall() ? `<div class="card row" style="gap:12px"><div class="grow"><b>Cài app lên ${IS_IOS || IS_ANDROID ? 'điện thoại' : 'máy tính'}</b><div class="mu sm">Miễn phí, mở nhanh từ màn hình chính, dùng được khi mất mạng.</div></div><button class="btn" style="flex:none" onclick="installApp()">${I('down', 's')} Cài app</button></div>` : '';
+async function installApp() {
+  if (installEvt) {
+    const e = installEvt; installEvt = null; // mỗi lần trình duyệt báo chỉ mở hộp cài được 1 lần
+    await e.prompt(); const c = await e.userChoice;
+    if (c.outcome !== 'accepted') installRefresh();
+    return;
+  }
+  const steps = IN_CHAT_APP ? [`Bấm dấu ba chấm ở góc màn hình.`, `Chọn <b>${IS_IOS ? 'Mở bằng Safari' : 'Mở bằng Chrome'}</b> (hoặc "Mở bằng trình duyệt").`, 'Ở trang vừa mở, bấm lại nút <b>Cài app</b>.']
+    : IS_IOS ? ['Mở trang này bằng <b>Safari</b>.', `Bấm nút <b>Chia sẻ</b> ${I('up', 's')} (ô vuông có mũi tên lên).`, 'Kéo xuống, chọn <b>Thêm vào MH chính</b>.', 'Bấm <b>Thêm</b>.']
+    : IS_ANDROID ? ['Mở trang này bằng <b>Chrome</b>.', 'Bấm dấu <b>⋮</b> ở góc trên bên phải.', 'Chọn <b>Cài đặt ứng dụng</b> (hoặc "Thêm vào màn hình chính").', 'Bấm <b>Cài đặt</b>.']
+    : ['Mở trang này bằng <b>Chrome</b> hoặc <b>Edge</b>.', 'Bấm biểu tượng cài đặt ở bên phải thanh địa chỉ.', 'Bấm <b>Cài đặt</b>.'];
+  openSheet(`<h3>Cài app lên ${IS_IOS ? 'iPhone / iPad' : IS_ANDROID ? 'điện thoại Android' : 'máy tính'}</h3>
+  ${steps.map((t, i) => `<div class="row" style="align-items:flex-start;margin:12px 0"><span class="badge" style="color:var(--or);border-color:var(--bd)">${i + 1}</span><div class="grow">${t}</div></div>`).join('')}
+  <div class="mu sm">Xong thì mở app bằng biểu tượng QuanLyCongViec trên màn hình chính.${IS_IOS ? ' Trên iPhone, app đã cài có bộ nhớ riêng: nên cài trước rồi mới nhập dữ liệu.' : ''}</div>
+  <button class="btn w" style="margin-top:14px" onclick="closeSheet()">Đã hiểu</button>`);
+}
+
 /* ========== Trang chủ ========== */
 function jobCard(j) {
   const c = custById(j.customerId) || {};
@@ -375,6 +408,7 @@ function vHome() {
     <div class="grow" onclick="nameForm()" style="cursor:pointer"><div class="hello">${greet}</div><div class="hname">${esc(S.settings.owner)} <span class="mu" style="font-size:14px;font-weight:400">${I('edit', 's')}</span></div><div class="mu sm">${WD[d.getDay()]}, ${fmtDate(t)}</div></div>
     <button class="bell" onclick="openBell()">${I('bell')}${carry.length + due.length ? `<span class="dot">${carry.length + due.length}</span>` : ''}</button>
   </div>
+  ${installCard()}
   <div class="stats">${st.map((s, i) => `<button class="stat ${i === 4 ? 'full' : ''}" onclick="go('#/jobs/${s[5]}')"><div class="ic" style="background:${s[4]};color:${s[3]}">${I(s[2])}</div><div><div class="lb">${s[0]}</div><div class="nm">${s[1]}</div></div></button>`).join('')}</div>
   <div class="card">
     <div class="row sb"><div class="row"><b style="font-size:18px">Dòng tiền tháng ${d.getMonth() + 1}</b><button class="ib" onclick="toggleMoney()">${I(S.settings.hideMoney ? 'eyeoff' : 'eye')}</button></div><button class="lnk" onclick="go('#/cash')">Chi tiết</button></div>
@@ -773,6 +807,7 @@ function vMore() {
   const items = [['#/customers', 'users', 'Khách hàng', `${S.customers.length} khách`], ['#/staff', 'ucheck', 'Nhân viên', `${S.staff.length} nhân viên`], ['#/repeat', 'repeat', 'Việc định kỳ', `${repeatReminders().length} việc đến hạn · ${repeatItems().length} việc đang theo dõi`], ['#/cash', 'coin', 'Dòng tiền thu chi', 'Đã thu hôm nay, trong tháng, còn phải thu'], ['#/storage', 'folder', 'Lưu trữ & sao lưu', store],
     ['#/settings', 'gear', 'Thông tin cửa hàng', 'Tên, SĐT, bảo hành in trên phiếu dịch vụ'], ['#/help', 'doc', 'Hướng dẫn sử dụng', 'Cài lên điện thoại, cách lưu dữ liệu']];
   return `<div class="topbar" style="padding-left:14px"><h1>Quản lý</h1></div>
+  ${installCard()}
   ${items.map(([h, ic, t, d]) => `<div class="item" onclick="go('${h}')"><div class="av2">${I(ic)}</div><div class="grow"><b>${t}</b><div class="mu sm">${d}</div></div>${I('right', 's')}</div>`).join('')}
   <div class="item" onclick="setDemo(${!DEMO})"><div class="av2">${I('eye')}</div><div class="grow"><b>${DEMO ? 'Tắt xem thử, về dữ liệu thật' : 'Xem thử với dữ liệu mẫu'}</b><div class="mu sm">Dữ liệu mẫu để riêng, không lẫn vào dữ liệu thật</div></div></div>
   <div class="mu sm" style="text-align:center;margin-top:20px">QuanLyCongViec · phiên bản ${APP_VER}</div>`;
@@ -841,6 +876,7 @@ async function syncBtn() { const ok = await FolderSync.syncNow(true); toast(ok ?
 function vHelp() {
   return topbar('Hướng dẫn') + `<div class="card">
   <b>Cài app lên điện thoại</b>
+  <p>Cách nhanh nhất: bấm nút <b>Cài app</b> ở Trang chủ (chỉ hiện khi chưa cài). Hoặc làm tay:</p>
   <p><b>Android (Chrome):</b> mở link app → bấm ⋮ góc trên → "Thêm vào màn hình chính" / "Cài đặt ứng dụng".<br>
   <b>iPhone (Safari):</b> mở link → nút Chia sẻ (ô vuông có mũi tên) → "Thêm vào MH chính".</p>
   <p>Sau lần mở đầu, app chạy được cả khi không có mạng.</p>
